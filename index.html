@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hayford Predictor</title>
+<style>
+body{font-family:Arial;background:#0b1220;color:#fff;margin:0;padding:16px}
+h1{text-align:center;color:#38bdf8}
+button{width:100%;padding:14px;background:#0284c7;color:#fff;border:0;border-radius:10px;font-size:16px}
+.card{background:#fff;color:#111;border-radius:14px;padding:16px;margin:14px 0}
+.big{font-size:26px;font-weight:bold;color:#16a34a}.err{color:#fca5a5}
+</style></head><body>
+<h1>Hayford Predictor</h1>
+<button onclick="run()">GET PREDICTIONS</button>
+<p id="msg" style="text-align:center">Tap button</p><div id="out"></div>
+<script>
+// England, Championship, Germany, Italy, Spain, France, Netherlands, Portugal, UCL
+const LEAGUES=[[4328,"Premier League"],[4329,"Championship"],[4331,"Bundesliga"],
+[4332,"Serie A"],[4335,"LaLiga"],[4334,"Ligue 1"],[4337,"Eredivisie"],
+[4338,"Primeira Liga"],[4480,"Champions League"]];
+const today=new Date().toISOString().slice(0,10);
+const y=new Date().getFullYear(),m=new Date().getMonth();
+const season=m>=7?y+"-"+(y+1):(y-1)+"-"+y;
+function poisson(k,l){let f=1;for(let i=2;i<=k;i++)f*=i;return Math.exp(-l)*l**k/f}
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+function predict(x){
+ if(x.homeForm.length<3||x.awayForm.length<3)return null;
+ const base=x.leagueAvg/2;
+ let xgH=base*(avg(x.homeForm.map(g=>g.gf))/base)*(avg(x.awayForm.map(g=>g.ga))/base)*1.15;
+ let xgA=base*(avg(x.awayForm.map(g=>g.gf))/base)*(avg(x.homeForm.map(g=>g.ga))/base);
+ xgH=Math.min(Math.max(xgH,.2),3.5);xgA=Math.min(Math.max(xgA,.2),3.5);
+ let home=0,away=0,over=0,btts=0,best={s:"",p:0};
+ for(let h=0;h<=6;h++)for(let a=0;a<=6;a++){
+  const p=poisson(h,xgH)*poisson(a,xgA);
+  if(h>a)home+=p;if(a>h)away+=p;if(h+a>2)over+=p;if(h&&a)btts+=p;
+  if(p>best.p)best={s:h+"-"+a,p};
+ }
+ const picks=[["HOME WIN",home],["AWAY WIN",away],["OVER 2.5",over],
+ ["UNDER 2.5",1-over],["BTTS YES",btts],["BTTS NO",1-btts]].sort((a,b)=>b[1]-a[1]);
+ const pct=Math.round(picks[0][1]*100);
+ return{...x,market:picks[0][0],confidence:pct,score:best.s,
+ scorePct:Math.round(best.p*100),minOdds:(100/pct).toFixed(2)};
+}
+async function run(){
+ const msg=document.getElementById("msg"),out=document.getElementById("out");
+ msg.innerText="Loading "+today+" ...";out.innerHTML="";
+ let results=[],fixtures=0,errors=[];
+ for(const [id,name] of LEAGUES){
+  try{
+   const url=`https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=${id}&s=${season}`;
+   const r=await fetch(url);const data=await r.json();
+   const games=data.events||[];
+   const finished=games.filter(g=>g.intHomeScore!==null&&g.dateEvent<today);
+   const leagueAvg=finished.length?avg(finished.map(g=>+g.intHomeScore+ +g.intAwayScore)):2.6;
+   const form={};
+   finished.forEach(g=>{
+    (form[g.strHomeTeam+"|H"]=form[g.strHomeTeam+"|H"]||[]).push({gf:+g.intHomeScore,ga:+g.intAwayScore});
+    (form[g.strAwayTeam+"|A"]=form[g.strAwayTeam+"|A"]||[]).push({gf:+g.intAwayScore,ga:+g.intHomeScore});
+   });
+   games.filter(g=>g.dateEvent===today).forEach(g=>{
+    fixtures++;
+    const p=predict({home:g.strHomeTeam,away:g.strAwayTeam,league:name,leagueAvg,
+     homeForm:(form[g.strHomeTeam+"|H"]||[]).slice(-5),
+     awayForm:(form[g.strAwayTeam+"|A"]||[]).slice(-5)});
+    if(p)results.push(p);
+   });
+  }catch(e){errors.push(name+" "+e.message)}
+ }
+ results.sort((a,b)=>b.confidence-a.confidence);
+ msg.innerHTML=`${today} | Fixtures: ${fixtures} | Predictions: ${results.length}`+
+ (errors.length?`<br><span class=err>${errors.join("<br>")}</span>`:"");
+ out.innerHTML=(results.length?"":"<p>No prediction today. Try tomorrow / weekend.</p>")+
+ results.map((x,i)=>`<div class="card"><h3>#${i+1} ${x.home} vs ${x.away}</h3>
+ <p>${x.league}</p><div class="big">${x.confidence}% ${x.market}</div>
+ <p>Score ${x.score} (${x.scorePct}%) | Odds must pass ${x.minOdds}</p></div>`).join("");
+}
+</script></body></html>in
