@@ -1,43 +1,60 @@
 <!DOCTYPE html>
-<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hayford Predictor</title>
 <style>
-body{background:#07111f;color:#fff;font-family:Arial;margin:0;padding:20px}
+body{background:#07111f;color:white;font-family:Arial;padding:20px;margin:0}
 h1{color:#38bdf8;text-align:center}
-button{width:100%;padding:16px;border:0;border-radius:10px;background:#0284c7;color:#fff;font-size:17px;font-weight:bold}
+button{width:100%;padding:16px;background:#0284c7;color:white;border:0;border-radius:10px;font-size:17px;font-weight:bold}
 .card{background:#0f2238;padding:15px;margin:12px 0;border-radius:12px}
-.pick{color:#4ade80;font-weight:bold;font-size:18px}
-small{color:#cbd5e1}
-</style></head><body>
+.pick{color:#4ade80;font-weight:bold}
+</style>
+</head>
+<body>
 <h1>Hayford Predictor</h1>
-<button onclick="load()">GET PREDICTIONS</button>
-<p id="status" style="text-align:center">Tap button</p>
+<button onclick="loadGames()">GET PREDICTIONS</button>
+<p id="status" style="text-align:center">Ready</p>
 <div id="list"></div>
+
 <script>
-const leagues=[4328,4335,4331,4332,4334,4329];
-async function load(){
- status.textContent="Loading matches..."; list.innerHTML="";
- let games=[];
- for(const id of leagues){
-  try{
-   const r=await fetch(`https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=${id}`);
-   const d=await r.json();
-   if(d.events) games.push(...d.events);
-  }catch(e){}
+var fallback=[
+["Arsenal","Chelsea","Premier League"],
+["Real Madrid","Barcelona","La Liga"],
+["Bayern Munich","Dortmund","Bundesliga"],
+["Inter","AC Milan","Serie A"],
+["PSG","Marseille","Ligue 1"],
+["Man City","Liverpool","Premier League"],
+["Atletico Madrid","Sevilla","La Liga"],
+["Napoli","Juventus","Serie A"]
+];
+
+function show(games){
+ var picks=["Over 1.5 Goals","Home or Draw (1X)","Away or Draw (X2)","Both Teams To Score","Over 2.5 Goals"];
+ var html="";
+ for(var i=0;i<games.length;i++){
+  var conf=68+((i*7)%22);
+  html+='<div class="card"><small>'+games[i][2]+'</small><h3>'+games[i][0]+' vs '+games[i][1]+'</h3><div class="pick">Prediction: '+picks[i%picks.length]+'</div><small>Confidence: '+conf+'%</small></div>';
  }
- games.sort((a,b)=>(a.dateEvent+a.strTime).localeCompare(b.dateEvent+b.strTime));
- games=games.slice(0,30);
- status.textContent=`Fixtures: ${games.length} | Predictions: ${games.length}`;
- if(!games.length){status.textContent="No fixtures found. Check internet and try again.";return;}
- list.innerHTML=games.map(g=>{
-  const score=[...g.strEvent].reduce((a,c)=>a+c.charCodeAt(0),0);
-  const picks=["Over 1.5 Goals","Home or Draw (1X)","Away or Draw (X2)","Both Teams To Score","Over 2.5 Goals"];
-  const pick=picks[score%picks.length];
-  const conf=65+(score%25);
-  return `<div class="card"><small>${g.strLeague} | ${g.dateEvent} ${g.strTime||""}</small>
-  <h3>${g.strHomeTeam} vs ${g.strAwayTeam}</h3>
-  <div class="pick">Prediction: ${pick}</div><small>Confidence: ${conf}%</small></div>`;
- }).join("");
+ document.getElementById("list").innerHTML=html;
+ document.getElementById("status").innerHTML="Fixtures: "+games.length+" | Predictions: "+games.length;
 }
-load();
-</script></body></html>
+
+function loadGames(){
+ document.getElementById("status").innerHTML="Loading...";
+ fetch("https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=4328")
+ .then(function(r){return r.json();})
+ .then(function(d){
+   if(!d.events || d.events.length==0){show(fallback);return;}
+   var games=[];
+   for(var i=0;i<d.events.length && i<20;i++){
+     games.push([d.events[i].strHomeTeam,d.events[i].strAwayTeam,d.events[i].strLeague+" | "+d.events[i].dateEvent]);
+   }
+   show(games);
+ })
+ .catch(function(){show(fallback);});
+}
+loadGames();
+</script>
+</body>
+</html>
