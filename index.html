@@ -8,13 +8,14 @@ button{width:100%;padding:15px;margin:6px 0;border:0;border-radius:10px;backgrou
 .green{background:#16a34a}.dark{background:#334155}
 input{width:100%;padding:14px;border-radius:10px;border:0;font-size:16px;box-sizing:border-box}
 .card{background:#0f2238;padding:15px;margin:12px 0;border-radius:12px}
-.pick{color:#4ade80;font-weight:bold;font-size:18px}
+.strong{border:2px solid #4ade80}
+.pick{color:#4ade80;font-weight:bold;font-size:17px}
 small{color:#cbd5e1;line-height:1.5}
 </style></head><body>
 <h1>Hayford Predictor</h1>
 <input type="date" id="cal">
-<button onclick="todayGames()">GET TODAY GAMES</button>
-<button class="green" onclick="predictions()">GET PREDICTIONS - 2 STRONGEST</button>
+<button onclick="todayGames()">GET TODAY GAMES + PREDICTIONS</button>
+<button class="green" onclick="predictions()">GET ALL PREDICTIONS - STRONGEST FIRST</button>
 <button class="dark" onclick="prev5()">PREVIOUS 5 DAYS GAMES</button>
 <button class="dark" onclick="startRotate()">UPCOMING UNLIMITED - AUTO ROTATE</button>
 <p id="status" style="text-align:center">Loading...</p>
@@ -32,54 +33,33 @@ function fetchGames(date,league){
  if(date)url+="&dates="+date.replace(/-/g,"");
  return fetch(url).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){
   return (d.events||[]).map(function(e){
-   var c=e.competitions[0],home=c.competitors.filter(function(x){return x.homeAway=="home";})[0];
+   var c=e.competitions[0];
+   var home=c.competitors.filter(function(x){return x.homeAway=="home";})[0];
    var away=c.competitors.filter(function(x){return x.homeAway=="away";})[0];
+   var st=(c.status.type.name+" "+c.status.type.description+" "+c.status.type.state).toLowerCase();
    return{league:(e.leagues&&e.leagues[0]?e.leagues[0].name:"Football"),date:e.date,
-    home:home.team.displayName,away:away.team.displayName,
-    hs:home.score,as:away.score,homeRec:home.records||[],awayRec:away.records||[],
-    done:c.status.type.completed};
+    home:home.team.displayName,away:away.team.displayName,hs:home.score,as:away.score,
+    homeRec:home.records||[],awayRec:away.records||[],done:c.status.type.completed,
+    bad:(st.indexOf("postpon")>=0||st.indexOf("cancel")>=0||st.indexOf("abandon")>=0||st.indexOf("suspend")>=0)};
   });
  });
 }
-function show(games,title){
- status(title+": "+games.length+" games");
- if(!games.length){document.getElementById("list").innerHTML='<div class="card">No games found. Change calendar date.</div>';return;}
- document.getElementById("list").innerHTML=games.map(function(g){
-  var dt=new Date(g.date);
-  var score=g.done?" "+g.hs+" - "+g.as:"";
-  return '<div class="card"><small>'+g.league+' | '+dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</small><h3>'+g.home+' vs '+g.away+score+'</h3></div>';
- }).join("");
-}
-function todayGames(){stopR();var d=document.getElementById("cal").value;
- status("Loading "+d+"...");
- fetchGames(d).then(function(g){show(g,d);}).catch(function(){status("ESPN API error. Check internet, tap again.");});
-}
-function prev5(){stopR();status("Loading previous 5 days...");var jobs=[];
- for(var i=1;i<=5;i++){var d=new Date();d.setDate(d.getDate()-i);jobs.push(fetchGames(dstr(d)).catch(function(){return[];}));}
- Promise.all(jobs).then(function(a){var all=[].concat.apply([],a);
-  all.sort(function(x,y){return new Date(y.date)-new Date(x.date);});
-  show(all.slice(0,60),"Previous 5 days");
- });
-}
-function startRotate(){stopR();loadLeague();timer=setInterval(loadLeague,8000);}
-function loadLeague(){var lg=leagues[idx%leagues.length];idx++;
- status("Auto rotate upcoming: "+lg);
- fetchGames(null,lg).then(function(g){show(g,"Upcoming "+lg);}).catch(function(){status("Rotating next league...");});
-}
+function clean(games){return games.filter(function(g){
+ var l=g.league.toLowerCase();
+ return !g.bad&&l.indexOf("friendly")<0&&l.indexOf("friendlies")<0;
+});}
 function strength(records,type){
  var r=records.filter(function(x){return x.type==type;})[0]||records[0];
  if(!r||!r.summary)return 1;
  var p=r.summary.split("-").map(Number);
  if(p.length<3||isNaN(p[0]))return 1;
  var games=p[0]+p[1]+p[2];if(!games)return 1;
- var ppg=(p[0]*3+p[1])/games;
- return 0.65+(ppg/3)*0.9;
+ return 0.65+(((p[0]*3+p[1])/games)/3)*0.9;
 }
 function leagueAvg(name){name=name.toLowerCase();
  if(name.indexOf("bundesliga")>=0)return 3.1;
  if(name.indexOf("premier")>=0)return 2.8;
  if(name.indexOf("serie")>=0)return 2.5;
- if(name.indexOf("south africa")>=0)return 2.0;
  return 2.6;
 }
 function poisson(k,l){var f=1;for(var i=2;i<=k;i++)f*=i;return Math.exp(-l)*Math.pow(l,k)/f;}
@@ -98,22 +78,47 @@ function analyse(g){
  markets.sort(function(a,b){return b[1]-a[1];});
  return{g:g,hx:hx,ax:ax,hw:hw,dr:dr,aw:aw,over:over,btts:btts,score:bs,pick:markets[0]};
 }
+function card(x,rank){
+ var g=x.g,dt=new Date(g.date);
+ var star=rank<2?"⭐ STRONGEST "+(rank+1)+"<br>":"";
+ var pred=g.done?"":'<div class="pick">Prediction: '+x.pick[0]+' ('+Math.round(x.pick[1]*100)+'%)</div>';
+ var score=g.done?" "+g.hs+" - "+g.as:"";
+ return '<div class="card'+(rank<2&&!g.done?" strong":"")+'"><small>'+star+g.league+' | '+dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</small>'+
+ '<h3>'+g.home+' vs '+g.away+score+'</h3>'+pred+
+ '<small>Correct score lean: '+x.score+' | xG: '+x.hx.toFixed(2)+' - '+x.ax.toFixed(2)+
+ '<br>Home '+Math.round(x.hw*100)+'% | Draw '+Math.round(x.dr*100)+'% | Away '+Math.round(x.aw*100)+
+ '%<br>Over 2.5 '+Math.round(x.over*100)+'% | BTTS '+Math.round(x.btts*100)+'%</small></div>';
+}
+function show(games,title,sortStrong){
+ games=clean(games);
+ status(title+": "+games.length+" games with predictions");
+ if(!games.length){document.getElementById("list").innerHTML='<div class="card">No valid games. Change calendar date.</div>';return;}
+ var res=games.map(analyse);
+ if(sortStrong)res.sort(function(a,b){return b.pick[1]-a.pick[1];});
+ document.getElementById("list").innerHTML=res.map(function(x,i){return card(x,sortStrong?i:99);}).join("");
+}
+function todayGames(){stopR();var d=document.getElementById("cal").value;
+ status("Loading "+d+"...");
+ fetchGames(d).then(function(g){show(g,d,false);}).catch(function(){status("API error. Tap again.");});
+}
 function predictions(){stopR();var d=document.getElementById("cal").value;
- status("Poisson analysing "+d+"...");
+ status("Poisson analysing all games "+d+"...");
  fetchGames(d).then(function(games){
-  games=games.filter(function(g){return !g.done;});
-  if(!games.length){status("No upcoming games for "+d+". Pick tomorrow for calendar.");return;}
-  var res=games.map(analyse).sort(function(a,b){return b.pick[1]-a.pick[1];}).slice(0,2);
-  status("2 STRONGEST PREDICTIONS | "+d);
-  document.getElementById("list").innerHTML=res.map(function(x){
-   var dt=new Date(x.g.date);
-   return '<div class="card"><small>'+x.g.league+' | '+dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</small>'+
-   '<h3>'+x.g.home+' vs '+x.g.away+'</h3><div class="pick">Prediction: '+x.pick[0]+' ('+Math.round(x.pick[1]*100)+'%)</div>'+
-   '<small>Correct score lean: '+x.score+'<br>xG: '+x.hx.toFixed(2)+' - '+x.ax.toFixed(2)+
-   '<br>Home '+Math.round(x.hw*100)+'% | Draw '+Math.round(x.dr*100)+'% | Away '+Math.round(x.aw*100)+
-   '%<br>Over 2.5 '+Math.round(x.over*100)+'% | BTTS '+Math.round(x.btts*100)+'%</small></div>';
-  }).join("");
+  games=clean(games).filter(function(g){return !g.done;});
+  show(games,"ALL PREDICTIONS STRONGEST FIRST | "+d,true);
  }).catch(function(){status("API error. Tap again.");});
+}
+function prev5(){stopR();status("Loading previous 5 days...");var jobs=[];
+ for(var i=1;i<=5;i++){var d=new Date();d.setDate(d.getDate()-i);jobs.push(fetchGames(dstr(d)).catch(function(){return[];}));}
+ Promise.all(jobs).then(function(a){var all=[].concat.apply([],a);
+  all.sort(function(x,y){return new Date(y.date)-new Date(x.date);});
+  show(all.slice(0,60),"Previous 5 days",false);
+ });
+}
+function startRotate(){stopR();loadLeague();timer=setInterval(loadLeague,8000);}
+function loadLeague(){var lg=leagues[idx%leagues.length];idx++;
+ status("Auto rotate upcoming: "+lg);
+ fetchGames(null,lg).then(function(g){show(g,"Upcoming "+lg,true);}).catch(function(){status("Rotating...");});
 }
 todayGames();
 </script></body></html>
