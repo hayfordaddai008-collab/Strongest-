@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hayford Predictor</title>
+<style>
+body{font-family:Arial;background:#0b1220;color:#fff;margin:0;padding:16px}
+h1{text-align:center;color:#38bdf8}button{width:100%;padding:14px;background:#0284c7;color:#fff;border:0;border-radius:10px;font-size:16px}
+.card{background:#fff;color:#111;border-radius:14px;padding:16px;margin:14px 0}
+.big{font-size:26px;font-weight:bold;color:#16a34a}.err{color:#fca5a5}
+</style></head><body>
+<h1>⚽ Hayford Predictor</h1><p id="msg" style="text-align:center">Tap button</p>
+<button onclick="run()">GET PREDICTIONS</button><div id="out"></div>
+<script>
+const TOKEN="YOUR_TOKEN_HERE";
+const COMPS=["ELC","PL","BL1","SA","PD","FL1","PPL","DED","CL"];
+const day=d=>d.toISOString().slice(0,10);
+function poisson(k,l){let f=1;for(let i=2;i<=k;i++)f*=i;return Math.exp(-l)*l**k/f}
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+function predict(m){
+ if(m.homeForm.length<3||m.awayForm.length<3)return null;
+ const base=m.leagueAvg/2;
+ let xgH=base*(avg(m.homeForm.map(g=>g.gf))/base)*(avg(m.awayForm.map(g=>g.ga))/base)*1.15;
+ let xgA=base*(avg(m.awayForm.map(g=>g.gf))/base)*(avg(m.homeForm.map(g=>g.ga))/base);
+ xgH=Math.min(Math.max(xgH,.2),3.5);xgA=Math.min(Math.max(xgA,.2),3.5);
+ let home=0,away=0,over=0,btts=0,best={s:"",p:0};
+ for(let h=0;h<=6;h++)for(let a=0;a<=6;a++){const p=poisson(h,xgH)*poisson(a,xgA);
+ if(h>a)home+=p;if(a>h)away+=p;if(h+a>2)over+=p;if(h&&a)btts+=p;if(p>best.p)best={s:h+"-"+a,p}}
+ const picks=[["HOME WIN",home],["AWAY WIN",away],["OVER 2.5",over],["UNDER 2.5",1-over],["BTTS YES",btts],["BTTS NO",1-btts]].sort((a,b)=>b[1]-a[1]);
+ const pct=Math.round(picks[0][1]*100);
+ return{...m,market:picks[0][0],confidence:pct,score:best.s,scorePct:Math.round(best.p*100),minOdds:(100/pct).toFixed(2)};
+}
+async function run(){
+ const msg=document.getElementById("msg"),out=document.getElementById("out");
+ if(TOKEN==="YOUR_TOKEN_HERE"){msg.innerHTML="<span class=err>You never put token yet</span>";return}
+ msg.innerText="Loading...";out.innerHTML="";
+ const today=new Date(),from=new Date(Date.now()-60*864e5),to=new Date(Date.now()+864e5);
+ let results=[],fixtures=0,errors=[];
+ for(const code of COMPS){
+  const api=`https://api.football-data.org/v4/competitions/${code}/matches?dateFrom=${day(from)}&dateTo=${day(to)}`;
+  try{
+   const r=await fetch("https://corsproxy.io/?url="+encodeURIComponent(api),{headers:{"X-Auth-Token":TOKEN}});
+   const data=await r.json();
+   if(!r.ok){errors.push(code+" "+r.status+" "+(data.message||""));continue}
+   const games=data.matches||[],finished=games.filter(g=>g.status==="FINISHED");
+   const leagueAvg=finished.length?avg(finished.map(g=>g.score.fullTime.home+g.score.fullTime.away)):2.6;
+   const form={};
+   finished.forEach(g=>{const h=g.homeTeam.name,a=g.awayTeam.name;
+    (form[h+"|H"]=form[h+"|H"]||[]).push({gf:g.score.fullTime.home,ga:g.score.fullTime.away});
+    (form[a+"|A"]=form[a+"|A"]||[]).push({gf:g.score.fullTime.away,ga:g.score.fullTime.home})});
+   games.filter(g=>day(new Date(g.utcDate))===day(today)).forEach(g=>{fixtures++;
+    const p=predict({home:g.homeTeam.name,away:g.awayTeam.name,league:code,leagueAvg,
+    homeForm:(form[g.homeTeam.name+"|H"]||[]).slice(-5),awayForm:(form[g.awayTeam.name+"|A"]||[]).slice(-5)});
+    if(p)results.push(p)});
+  }catch(e){errors.push(code+" "+e.message)}
+ }
+ results.sort((a,b)=>b.confidence-a.confidence);
+ msg.innerHTML=`Fixtures: ${fixtures} | Predictions: ${results.length}`+
+ (errors.length?`<br><span class=err>${errors.join("<br>")}</span>`:"");
+ out.innerHTML=results.map((m,i)=>`<div class="card"><h3>#${i+1} ${m.home} vs ${m.away}</h3>
+ <p>${m.league}</p><div class="big">${m.confidence}% ${m.market}</div>
+ <p>Score ${m.score} (${m.scorePct}%) | Play only odds pass ${m.minOdds}</p></div>`).join("");
+}
+</script></body></html>
