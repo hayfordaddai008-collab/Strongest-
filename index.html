@@ -5,17 +5,19 @@
 body{background:#07111f;color:#fff;font-family:Arial;margin:0;padding:16px}
 h1{color:#38bdf8;text-align:center}
 button{width:100%;padding:15px;margin:6px 0;border:0;border-radius:10px;background:#0284c7;color:#fff;font-size:16px;font-weight:bold}
-.green{background:#16a34a}.dark{background:#334155}
+.green{background:#16a34a}.dark{background:#334155}.gold{background:#d97706}
 input{width:100%;padding:14px;border-radius:10px;border:0;font-size:16px;box-sizing:border-box}
 .card{background:#0f2238;padding:15px;margin:12px 0;border-radius:12px}
-.strong{border:2px solid #4ade80}
+.strong{border:2px solid #f59e0b}
 .pick{color:#4ade80;font-weight:bold;font-size:17px}
+.odds{color:#fbbf24;font-weight:bold;font-size:18px}
 small{color:#cbd5e1;line-height:1.5}
 </style></head><body>
 <h1>Hayford Predictor</h1>
 <input type="date" id="cal">
 <button onclick="todayGames()">GET TODAY GAMES + PREDICTIONS</button>
-<button class="green" onclick="predictions()">GET ALL PREDICTIONS - STRONGEST FIRST</button>
+<button class="green" onclick="predictions()">ALL PREDICTIONS - STRONGEST FIRST</button>
+<button class="gold" onclick="maxOdds()">🔥 MAX ODDS PREDICTIONS</button>
 <button class="dark" onclick="prev5()">PREVIOUS 5 DAYS GAMES</button>
 <button class="dark" onclick="startRotate()">UPCOMING UNLIMITED - AUTO ROTATE</button>
 <p id="status" style="text-align:center">Loading bookie leagues...</p>
@@ -82,14 +84,17 @@ function analyse(g){
   if(p>bp){bp=p;bs=i+"-"+j;}
  }
  var over15=1-poisson(0,hx)*poisson(0,ax)-poisson(1,hx)*poisson(0,ax)-poisson(0,hx)*poisson(1,ax);
- var markets=[["Home Win",hw],["Away Win",aw],["Over 2.5 Goals",over],["Under 2.5 Goals",1-over],["BTTS Yes",btts],["Home or Draw 1X",hw+dr],["Away or Draw X2",aw+dr],["Over 1.5 Goals",over15]];
+ var markets=[["Home Win",hw],["Away Win",aw],["Over 2.5 Goals",over],["Under 2.5 Goals",1-over],["BTTS Yes",btts],["BTTS No",1-btts],["Home or Draw 1X",hw+dr],["Away or Draw X2",aw+dr],["Over 1.5 Goals",over15]];
  markets.sort(function(a,b){return b[1]-a[1];});
- return{g:g,hx:hx,ax:ax,hw:hw,dr:dr,aw:aw,over:over,btts:btts,score:bs,pick:markets[0]};
+ var max=markets.filter(function(m){
+  return m[1]>=0.52&&m[1]<=0.72&&m[0].indexOf("1X")<0&&m[0].indexOf("X2")<0&&m[0].indexOf("1.5")<0;
+ })[0]||markets[0];
+ return{g:g,hx:hx,ax:ax,hw:hw,dr:dr,aw:aw,over:over,btts:btts,score:bs,pick:markets[0],max:max};
 }
-function card(x,rank){
- var g=x.g,dt=new Date(g.date);
- var star=rank<2?"⭐ STRONGEST "+(rank+1)+"<br>":"";
- var pred=g.done?"":'<div class="pick">Prediction: '+x.pick[0]+' ('+Math.round(x.pick[1]*100)+'%)</div>';
+function card(x,rank,mode){
+ var g=x.g,dt=new Date(g.date),m=mode=="max"?x.max:x.pick;
+ var star=rank<2?(mode=="max"?"🔥 MAX ODDS ":"⭐ STRONGEST ")+(rank+1)+"<br>":"";
+ var pred=g.done?"":'<div class="pick">Prediction: '+m[0]+' ('+Math.round(m[1]*100)+'%)</div><div class="odds">Estimated Odds: '+(1/m[1]).toFixed(2)+'</div>';
  var score=g.done?" "+g.hs+" - "+g.as:"";
  return '<div class="card'+(rank<2&&!g.done?" strong":"")+'"><small>'+star+g.league+' | '+dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</small>'+
  '<h3>'+g.home+' vs '+g.away+score+'</h3>'+pred+
@@ -97,34 +102,42 @@ function card(x,rank){
  '<br>Home '+Math.round(x.hw*100)+'% | Draw '+Math.round(x.dr*100)+'% | Away '+Math.round(x.aw*100)+
  '%<br>Over 2.5 '+Math.round(x.over*100)+'% | BTTS '+Math.round(x.btts*100)+'%</small></div>';
 }
-function show(games,title,sortStrong){
+function show(games,title,mode){
  status(title+": "+games.length+" bookie games");
- if(!games.length){document.getElementById("list").innerHTML='<div class="card">No bookie league games this date. Pick another date for calendar.</div>';return;}
+ if(!games.length){document.getElementById("list").innerHTML='<div class="card">No bookie league games this date. Pick another date.</div>';return;}
  var res=games.map(analyse);
- if(sortStrong)res.sort(function(a,b){return b.pick[1]-a.pick[1];});
- document.getElementById("list").innerHTML=res.map(function(x,i){return card(x,sortStrong?i:99);}).join("");
+ if(mode)res.sort(function(a,b){return (mode=="max"?b.max[1]:b.pick[1])-(mode=="max"?a.max[1]:a.pick[1]);});
+ var top="";
+ if(mode&&res.length>=2){
+  var o1=1/(mode=="max"?res[0].max[1]:res[0].pick[1]);
+  var o2=1/(mode=="max"?res[1].max[1]:res[1].pick[1]);
+  top='<div class="card strong"><div class="odds">TOP 2 COMBINED ESTIMATED ODDS: '+(o1*o2).toFixed(2)+'</div><small>Bookie odds fit differ small.</small></div>';
+ }
+ document.getElementById("list").innerHTML=top+res.map(function(x,i){return card(x,mode?i:99,mode);}).join("");
 }
 function todayGames(){stopR();var d=document.getElementById("cal").value;
  status("Loading bookie leagues "+d+"...");
- fetchGames(d).then(function(g){show(g,d,false);});
+ fetchGames(d).then(function(g){show(g,d,null);});
 }
 function predictions(){stopR();var d=document.getElementById("cal").value;
- status("Poisson analysing bookie games "+d+"...");
- fetchGames(d).then(function(games){
-  show(games.filter(function(g){return !g.done;}),"ALL PREDICTIONS STRONGEST FIRST | "+d,true);
- });
+ status("Analysing strongest "+d+"...");
+ fetchGames(d).then(function(g){show(g.filter(function(x){return !x.done;}),"STRONGEST FIRST | "+d,"strong");});
+}
+function maxOdds(){stopR();var d=document.getElementById("cal").value;
+ status("Analysing MAX ODDS "+d+"...");
+ fetchGames(d).then(function(g){show(g.filter(function(x){return !x.done;}),"MAX ODDS | "+d,"max");});
 }
 function prev5(){stopR();status("Loading previous 5 days...");var jobs=[];
  for(var i=1;i<=5;i++){var d=new Date();d.setDate(d.getDate()-i);jobs.push(fetchGames(dstr(d)));}
  Promise.all(jobs).then(function(a){var all=[].concat.apply([],a);
   all.sort(function(x,y){return new Date(y.date)-new Date(x.date);});
-  show(all.slice(0,60),"Previous 5 days",false);
+  show(all.slice(0,60),"Previous 5 days",null);
  });
 }
 function startRotate(){stopR();loadLeague();timer=setInterval(loadLeague,8000);}
 function loadLeague(){var lg=leagues[idx%leagues.length];idx++;
  status("Auto rotate upcoming: "+lg[1]);
- fetchLeague(null,lg).then(function(g){show(g.filter(function(x){return !x.bad;}),"Upcoming "+lg[1],true);});
+ fetchLeague(null,lg).then(function(g){show(g.filter(function(x){return !x.bad;}),"Upcoming "+lg[1],"max");});
 }
 todayGames();
 </script></body></html>
