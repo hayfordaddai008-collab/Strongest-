@@ -17,69 +17,54 @@ small{color:#cbd5e1;line-height:1.5}
 <button class="green" onclick="predictions()">GET PREDICTIONS - 2 STRONGEST</button>
 <button class="dark" onclick="prev5()">PREVIOUS 5 DAYS GAMES</button>
 <button class="dark" onclick="startRotate()">UPCOMING UNLIMITED - AUTO ROTATE</button>
-<p id="status" style="text-align:center">Loading big leagues...</p>
+<p id="status" style="text-align:center">Loading...</p>
 <div id="list"></div>
 <script>
 var ESPN="https://site.api.espn.com/apis/site/v2/sports/soccer/";
-var LEAGUES=[
-["eng.1","Premier League"],["esp.1","La Liga"],["ger.1","Bundesliga"],
-["ita.1","Serie A"],["fra.1","Ligue 1"],["eng.2","Championship"],
-["ned.1","Eredivisie"],["por.1","Primeira Liga"],["sco.1","Scottish Premiership"],
-["bel.1","Belgian Pro League"],["tur.1","Turkish Super Lig"],
-["uefa.champions","Champions League"],["uefa.europa","Europa League"],
-["esp.2","La Liga 2"],["ita.2","Serie B"],["ger.2","Bundesliga 2"],
-["fra.2","Ligue 2"],["rsa.1","South African Premiership"]
-];
+var leagues=["eng.1","esp.1","ger.1","ita.1","fra.1","eng.2","ned.1","por.1","usa.1","uefa.champions"];
 var timer=null,idx=0;
 function dstr(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 document.getElementById("cal").value=dstr(new Date());
 function stopR(){if(timer)clearInterval(timer);timer=null;}
 function status(t){document.getElementById("status").innerHTML=t;}
-function oneLeague(code,name,date){
- var url=ESPN+code+"/scoreboard?limit=100";
+function fetchGames(date,league){
+ var url=ESPN+(league||"all")+"/scoreboard?limit=100";
  if(date)url+="&dates="+date.replace(/-/g,"");
- return fetch(url).then(function(r){return r.json();}).then(function(d){
+ return fetch(url).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){
   return (d.events||[]).map(function(e){
-   var c=e.competitions[0];
-   var home=c.competitors.filter(function(x){return x.homeAway=="home";})[0];
+   var c=e.competitions[0],home=c.competitors.filter(function(x){return x.homeAway=="home";})[0];
    var away=c.competitors.filter(function(x){return x.homeAway=="away";})[0];
-   return{league:name,date:e.date,home:home.team.displayName,away:away.team.displayName,
-   hs:home.score,as:away.score,homeRec:home.records||[],awayRec:away.records||[],
-   done:c.status.type.completed};
+   return{league:(e.leagues&&e.leagues[0]?e.leagues[0].name:"Football"),date:e.date,
+    home:home.team.displayName,away:away.team.displayName,
+    hs:home.score,as:away.score,homeRec:home.records||[],awayRec:away.records||[],
+    done:c.status.type.completed};
   });
- }).catch(function(){return[];});
-}
-function fetchGames(date){
- var jobs=LEAGUES.map(function(l){return oneLeague(l[0],l[1],date);});
- return Promise.all(jobs).then(function(a){
-  var all=[].concat.apply([],a);
-  all.sort(function(x,y){return new Date(x.date)-new Date(y.date);});
-  return all;
  });
 }
 function show(games,title){
- status(title+": "+games.length+" big league games");
- if(!games.length){document.getElementById("list").innerHTML='<div class="card">No big league games for this date. Try tomorrow for calendar.</div>';return;}
+ status(title+": "+games.length+" games");
+ if(!games.length){document.getElementById("list").innerHTML='<div class="card">No games found. Change calendar date.</div>';return;}
  document.getElementById("list").innerHTML=games.map(function(g){
-  var dt=new Date(g.date),score=g.done?" "+g.hs+" - "+g.as:"";
+  var dt=new Date(g.date);
+  var score=g.done?" "+g.hs+" - "+g.as:"";
   return '<div class="card"><small>'+g.league+' | '+dt.toLocaleDateString()+' '+dt.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</small><h3>'+g.home+' vs '+g.away+score+'</h3></div>';
  }).join("");
 }
 function todayGames(){stopR();var d=document.getElementById("cal").value;
- status("Loading big leagues "+d+"...");
- fetchGames(d).then(function(g){show(g,d);});
+ status("Loading "+d+"...");
+ fetchGames(d).then(function(g){show(g,d);}).catch(function(){status("ESPN API error. Check internet, tap again.");});
 }
 function prev5(){stopR();status("Loading previous 5 days...");var jobs=[];
- for(var i=1;i<=5;i++){var d=new Date();d.setDate(d.getDate()-i);jobs.push(fetchGames(dstr(d)));}
+ for(var i=1;i<=5;i++){var d=new Date();d.setDate(d.getDate()-i);jobs.push(fetchGames(dstr(d)).catch(function(){return[];}));}
  Promise.all(jobs).then(function(a){var all=[].concat.apply([],a);
   all.sort(function(x,y){return new Date(y.date)-new Date(x.date);});
   show(all.slice(0,60),"Previous 5 days");
  });
 }
 function startRotate(){stopR();loadLeague();timer=setInterval(loadLeague,8000);}
-function loadLeague(){var l=LEAGUES[idx%LEAGUES.length];idx++;
- status("Auto rotate upcoming: "+l[1]);
- oneLeague(l[0],l[1],null).then(function(g){show(g,"Upcoming "+l[1]);});
+function loadLeague(){var lg=leagues[idx%leagues.length];idx++;
+ status("Auto rotate upcoming: "+lg);
+ fetchGames(null,lg).then(function(g){show(g,"Upcoming "+lg);}).catch(function(){status("Rotating next league...");});
 }
 function strength(records,type){
  var r=records.filter(function(x){return x.type==type;})[0]||records[0];
@@ -87,13 +72,14 @@ function strength(records,type){
  var p=r.summary.split("-").map(Number);
  if(p.length<3||isNaN(p[0]))return 1;
  var games=p[0]+p[1]+p[2];if(!games)return 1;
- return 0.65+(((p[0]*3+p[1])/games)/3)*0.9;
+ var ppg=(p[0]*3+p[1])/games;
+ return 0.65+(ppg/3)*0.9;
 }
-function leagueAvg(name){
- if(name=="Bundesliga")return 3.1;
- if(name=="Premier League")return 2.8;
- if(name=="Serie A")return 2.5;
- if(name=="South African Premiership")return 2.0;
+function leagueAvg(name){name=name.toLowerCase();
+ if(name.indexOf("bundesliga")>=0)return 3.1;
+ if(name.indexOf("premier")>=0)return 2.8;
+ if(name.indexOf("serie")>=0)return 2.5;
+ if(name.indexOf("south africa")>=0)return 2.0;
  return 2.6;
 }
 function poisson(k,l){var f=1;for(var i=2;i<=k;i++)f*=i;return Math.exp(-l)*Math.pow(l,k)/f;}
@@ -113,10 +99,10 @@ function analyse(g){
  return{g:g,hx:hx,ax:ax,hw:hw,dr:dr,aw:aw,over:over,btts:btts,score:bs,pick:markets[0]};
 }
 function predictions(){stopR();var d=document.getElementById("cal").value;
- status("Poisson analysing big leagues "+d+"...");
+ status("Poisson analysing "+d+"...");
  fetchGames(d).then(function(games){
   games=games.filter(function(g){return !g.done;});
-  if(!games.length){status("No upcoming big league games for "+d+". Pick tomorrow.");return;}
+  if(!games.length){status("No upcoming games for "+d+". Pick tomorrow for calendar.");return;}
   var res=games.map(analyse).sort(function(a,b){return b.pick[1]-a.pick[1];}).slice(0,2);
   status("2 STRONGEST PREDICTIONS | "+d);
   document.getElementById("list").innerHTML=res.map(function(x){
@@ -127,7 +113,7 @@ function predictions(){stopR();var d=document.getElementById("cal").value;
    '<br>Home '+Math.round(x.hw*100)+'% | Draw '+Math.round(x.dr*100)+'% | Away '+Math.round(x.aw*100)+
    '%<br>Over 2.5 '+Math.round(x.over*100)+'% | BTTS '+Math.round(x.btts*100)+'%</small></div>';
   }).join("");
- });
+ }).catch(function(){status("API error. Tap again.");});
 }
 todayGames();
 </script></body></html>
